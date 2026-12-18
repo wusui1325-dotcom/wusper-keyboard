@@ -353,12 +353,13 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val cx = rect.centerX()
         val cy = rect.centerY()
 
-        if (showSecondaryHint && !key.secondary.isNullOrEmpty() && key.style == KeyStyle.NORMAL) {
+        val secHint = key.secondary
+        if (showSecondaryHint && !secHint.isNullOrEmpty() && key.style == KeyStyle.NORMAL) {
             secondaryPaint.color = palette.textSecondary
             secondaryPaint.textSize = (rect.height() * 0.24f).coerceIn(dp(10f), dp(14f))
             val sx = rect.right - dp(6f)
             val sy = rect.top + secondaryPaint.textSize + dp(4f)
-            canvas.drawText(key.secondary, sx, sy, secondaryPaint)
+            canvas.drawText(secHint, sx, sy, secondaryPaint)
         }
 
         if (key.iconType != KeyIcon.NONE) {
@@ -621,19 +622,21 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     }
                     session.longPressRunnable = lp
                     handler.postDelayed(lp, 450L)
-                } else if (longPressSymbolEnabled && !hit.first.secondary.isNullOrEmpty()) {
+                } else if (longPressSymbolEnabled) {
                     val sec = hit.first.secondary
-                    val lp = Runnable {
-                        val cur = activePointers[pointerId] ?: return@Runnable
-                        if (!cur.consumedGesture) {
-                            cur.consumedGesture = true
-                            fireHaptic()
-                            listener?.onSecondarySymbol(sec)
-                            invalidate()
+                    if (!sec.isNullOrEmpty()) {
+                        val lp = Runnable {
+                            val cur = activePointers[pointerId] ?: return@Runnable
+                            if (!cur.consumedGesture) {
+                                cur.consumedGesture = true
+                                fireHaptic()
+                                listener?.onSecondarySymbol(sec)
+                                invalidate()
+                            }
                         }
+                        session.longPressRunnable = lp
+                        handler.postDelayed(lp, 380L)
                     }
-                    session.longPressRunnable = lp
-                    handler.postDelayed(lp, 380L)
                 }
 
                 invalidate()
