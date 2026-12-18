@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wusper Keyboard</string>
+    <string name="ime_name">Wusper Keyboard</string>
+    <string name="subtype_zh_pinyin">繁體中文（拼音）</string>
+    <string name="subtype_en_us">English</string>
+</resources>

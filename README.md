@@ -1,2 +1,23 @@
-# wusper-keyboard
-Wusper Keyboard — Borderless tablet-first Android IME for Traditional Chinese Pinyin &amp; English
+# Wusper Keyboard
+
+專為 Android 平板設計的無框簡潔輸入法（`com.wusper.keyboard`），支援**繁體中文拼音**與**英文**。
+
+## 特色
+
+- **平板五列無框佈局**：獨立數字列、`Tab`、`Caps Lock`、左右方向鍵與雙側 `?123`；預設無框外觀，可於設定切換有框模式。
+- **繁體中文拼音＋英文詞庫**：內建 Rime 繁中單字與 55,000+ 高頻詞組、25,000 英文常用詞，支援整句自動切分、簡拼、模糊音、音節分隔符 `'` 與本機自學習詞頻。
+- **效率改良**：
+  - **上滑快輸符號**：字母鍵上滑直接輸入右上角標示符號（亦保留長按輸入）。
+  - **空白鍵滑動移游標**：左右滑動空白鍵精準移動游標。
+  - **退格左滑刪詞＋復原**：向左滑動退格鍵整詞刪除，頂部即時顯示復原按鈕。
+  - **內建工具面板**：剪貼簿歷史（支援置頂）、常用語快捷插入、精準文字編輯面板（方向鍵／選取／全選／複製／剪下／貼上／復原）、表情符號與自動配對括號。
+- **純離線隱私**：零網路權限，所有詞頻學習與剪貼簿資料均保留於本機。
+
+## 詞庫來源
+
+- 繁體中文拼音詞庫改編自 [Rime Luna Pinyin](https://github.com/rime/rime-luna-pinyin) 與 [Rime Essay](https://github.com/rime/rime-essay)。
+- 英文高頻詞庫改編自 [FrequencyWords](https://github.com/hermitdave/FrequencyWords)。
+
+## 授權
+
+MIT License

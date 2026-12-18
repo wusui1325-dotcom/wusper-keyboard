@@ -1,0 +1,3 @@
+-keep class com.wusper.keyboard.ime.WusperImeService { *; }
+-keep class com.wusper.keyboard.ui.MainActivity { *; }
+-dontwarn kotlin.annotations.jvm.**
