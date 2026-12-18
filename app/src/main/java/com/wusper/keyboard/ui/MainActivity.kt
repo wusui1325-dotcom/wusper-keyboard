@@ -159,6 +159,9 @@ private fun WusperKeyboardApp(
     }
 
     var borderless by remember { mutableStateOf(prefs.borderlessMode) }
+    var splitMode by remember { mutableStateOf(prefs.splitMode) }
+    var nextWordPred by remember { mutableStateOf(prefs.nextWordPrediction) }
+    var simplifiedOut by remember { mutableStateOf(prefs.simplifiedOutput) }
     var showSecondary by remember { mutableStateOf(prefs.showSecondaryHint) }
     var keyPopup by remember { mutableStateOf(prefs.keyPopupPreview) }
     var heightScale by remember { mutableFloatStateOf(prefs.keyboardHeightScale) }
@@ -299,6 +302,22 @@ private fun WusperKeyboardApp(
                     },
                     onHelp = {
                         helpDialog = HelpDialogData("無框模式", "隱藏按鍵外框，僅保留空白鍵與確認鍵膠囊，呈現平板極簡視覺。關閉後可恢復有框按鍵。")
+                    },
+                )
+                HorizontalDivider(color = line, thickness = 0.7.dp)
+
+                ToggleRow(
+                    icon = Icons.Outlined.Keyboard,
+                    label = "分體鍵盤",
+                    checked = splitMode,
+                    ink = ink,
+                    accent = accent,
+                    onChecked = {
+                        splitMode = it
+                        prefs.splitMode = it
+                    },
+                    onHelp = {
+                        helpDialog = HelpDialogData("分體鍵盤", "在寬螢幕平板自動將鍵盤左右分開，方便雙手握持時用拇指打字。")
                     },
                 )
                 HorizontalDivider(color = line, thickness = 0.7.dp)
@@ -486,6 +505,38 @@ private fun WusperKeyboardApp(
 
             // Section 3: 詞庫與輸入
             SectionCard(title = "詞庫與輸入", surface = surface, line = line, mute = mute) {
+                ToggleRow(
+                    icon = Icons.Outlined.AutoAwesome,
+                    label = "聯想詞預測",
+                    checked = nextWordPred,
+                    ink = ink,
+                    accent = accent,
+                    onChecked = {
+                        nextWordPred = it
+                        prefs.nextWordPrediction = it
+                    },
+                    onHelp = {
+                        helpDialog = HelpDialogData("聯想詞預測", "選字後依上下文與個人習慣自動推薦下一個常用詞。")
+                    },
+                )
+                HorizontalDivider(color = line, thickness = 0.7.dp)
+
+                ToggleRow(
+                    icon = Icons.Outlined.Translate,
+                    label = "簡體輸出",
+                    checked = simplifiedOut,
+                    ink = ink,
+                    accent = accent,
+                    onChecked = {
+                        simplifiedOut = it
+                        prefs.simplifiedOutput = it
+                    },
+                    onHelp = {
+                        helpDialog = HelpDialogData("簡體輸出", "預設輸出繁體中文；開啟後可即時轉為簡體中文輸出。")
+                    },
+                )
+                HorizontalDivider(color = line, thickness = 0.7.dp)
+
                 ToggleRow(
                     icon = Icons.Outlined.Translate,
                     label = "模糊音",

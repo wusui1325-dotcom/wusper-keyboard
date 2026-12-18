@@ -429,6 +429,12 @@ class OverlayPanelHost(
         addTile(if (prefs.autoPairBrackets) "自動配對：開" else "自動配對：關", prefs.autoPairBrackets) {
             prefs.autoPairBrackets = !prefs.autoPairBrackets
         }
+        addTile(if (prefs.splitMode) "分體鍵盤：開" else "分體鍵盤：關", prefs.splitMode) {
+            prefs.splitMode = !prefs.splitMode
+        }
+        addTile(if (prefs.simplifiedOutput) "輸出：簡體" else "輸出：繁體", prefs.simplifiedOutput) {
+            prefs.simplifiedOutput = !prefs.simplifiedOutput
+        }
         addTile(if (prefs.hapticFeedback) "按鍵震動：開" else "按鍵震動：關", prefs.hapticFeedback) {
             prefs.hapticFeedback = !prefs.hapticFeedback
         }

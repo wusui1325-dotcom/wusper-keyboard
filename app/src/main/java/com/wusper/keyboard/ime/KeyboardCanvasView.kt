@@ -87,6 +87,19 @@ class KeyboardCanvasView(context: Context) : View(context) {
             invalidate()
         }
 
+    var splitMode: Boolean = false
+        set(value) {
+            field = value
+            computeRects()
+            invalidate()
+        }
+
+    var enterIconMode: EnterIconMode = EnterIconMode.RETURN
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     var showSecondaryHint: Boolean = true
         set(value) {
             field = value
@@ -196,17 +209,65 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val rowCount = rows.size
         val rowH = (availH - rowGap * (rowCount - 1)) / rowCount
 
+        val useSplit = splitMode && width >= dp(520f)
+        val splitGap = if (useSplit) (availW * 0.14f).coerceIn(dp(64f), dp(160f)) else 0f
+
         for (rIdx in rows.indices) {
             val row = rows[rIdx]
-            val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
-            val totalGaps = colGap * (row.size - 1)
-            val unitW = (availW - totalGaps) / totalWeight
             val top = padTop + rIdx * (rowH + rowGap)
-            var left = padH
-            for (k in row) {
-                val kw = unitW * k.weight
-                keyRects.add(k to RectF(left, top, left + kw, top + rowH))
-                left += kw + colGap
+
+            if (!useSplit) {
+                val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+                val totalGaps = colGap * (row.size - 1)
+                val unitW = (availW - totalGaps) / totalWeight
+                var left = padH
+                for (k in row) {
+                    val kw = unitW * k.weight
+                    keyRects.add(k to RectF(left, top, left + kw, top + rowH))
+                    left += kw + colGap
+                }
+            } else {
+                // Split tablet keyboard: insert ergonomic thumb gap in center
+                val splitAfterIdx = when (rIdx) {
+                    0 -> 6 // after '5'
+                    1 -> 6 // after 't'
+                    2 -> 6 // after 'g'
+                    3 -> 6 // after 'b'
+                    else -> -1
+                }
+                if (splitAfterIdx in 1 until row.size) {
+                    val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+                    val totalGaps = colGap * (row.size - 2) + splitGap
+                    val unitW = (availW - totalGaps) / totalWeight
+                    var left = padH
+                    for ((kIdx, k) in row.withIndex()) {
+                        val kw = unitW * k.weight
+                        keyRects.add(k to RectF(left, top, left + kw, top + rowH))
+                        left += kw + if (kIdx == splitAfterIdx - 1) splitGap else colGap
+                    }
+                } else {
+                    // Bottom row in split mode: split the Spacebar into Left Space + gap + Right Space
+                    val expanded = ArrayList<KeySpec>(row.size + 1)
+                    var splitIdx = -1
+                    for (k in row) {
+                        if (k.style == KeyStyle.SPACE) {
+                            expanded.add(k.copy(weight = k.weight * 0.5f))
+                            splitIdx = expanded.size
+                            expanded.add(k.copy(weight = k.weight * 0.5f))
+                        } else {
+                            expanded.add(k)
+                        }
+                    }
+                    val totalWeight = expanded.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+                    val totalGaps = colGap * (expanded.size - 2) + splitGap
+                    val unitW = (availW - totalGaps) / totalWeight
+                    var left = padH
+                    for ((kIdx, k) in expanded.withIndex()) {
+                        val kw = unitW * k.weight
+                        keyRects.add(k to RectF(left, top, left + kw, top + rowH))
+                        left += kw + if (kIdx == splitIdx - 1) splitGap else colGap
+                    }
+                }
             }
         }
     }
@@ -215,17 +276,16 @@ class KeyboardCanvasView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.drawColor(palette.background)
 
-        val pressedKeys = activePointers.values.map { it.key }.toSet()
+        val pressedRects = activePointers.values.map { it.rect }.toSet()
         val cornerRadius = dp(10f)
         val pillRadius = dp(24f)
 
         for ((key, rect) in keyRects) {
-            val isPressed = key in pressedKeys
+            val isPressed = rect in pressedRects
             drawKeyBackground(canvas, key, rect, isPressed, cornerRadius, pillRadius)
             drawKeyContent(canvas, key, rect)
         }
 
-        // Draw subtle floating key preview popup if enabled
         if (keyPopupEnabled) {
             for (session in activePointers.values) {
                 if (session.key.style == KeyStyle.NORMAL && !session.consumedGesture) {
@@ -293,7 +353,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val cx = rect.centerX()
         val cy = rect.centerY()
 
-        // Secondary superscript symbol at top-right (exactly like screenshot)
         if (showSecondaryHint && !key.secondary.isNullOrEmpty() && key.style == KeyStyle.NORMAL) {
             secondaryPaint.color = palette.textSecondary
             secondaryPaint.textSize = (rect.height() * 0.24f).coerceIn(dp(10f), dp(14f))
@@ -359,7 +418,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 canvas.drawLine(cx + half * 0.85f, cy - half * 0.52f, cx + half * 0.85f, cy + half * 0.52f, iconPaint)
             }
             KeyIcon.CAPS_LOCK -> {
-                // Up caret + horizontal underline (exact match to screenshot)
                 val p = Path()
                 p.moveTo(cx - half * 0.52f, cy + half * 0.1f)
                 p.lineTo(cx, cy - half * 0.52f)
@@ -383,15 +441,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     canvas.drawPath(p, iconPaint)
                 }
             }
-            KeyIcon.ENTER -> {
-                val p = Path()
-                p.moveTo(cx + half * 0.78f, cy - half * 0.48f)
-                p.lineTo(cx + half * 0.78f, cy + half * 0.16f)
-                p.lineTo(cx - half * 0.72f, cy + half * 0.16f)
-                canvas.drawPath(p, iconPaint)
-                canvas.drawLine(cx - half * 0.32f, cy - half * 0.24f, cx - half * 0.72f, cy + half * 0.16f, iconPaint)
-                canvas.drawLine(cx - half * 0.32f, cy + half * 0.56f, cx - half * 0.72f, cy + half * 0.16f, iconPaint)
-            }
+            KeyIcon.ENTER -> drawEnterActionIcon(canvas, cx, cy, half)
             KeyIcon.EMOJI -> {
                 val r = half * 0.85f
                 canvas.drawCircle(cx, cy, r, iconPaint)
@@ -428,6 +478,52 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
 
+    private fun drawEnterActionIcon(canvas: Canvas, cx: Float, cy: Float, half: Float) {
+        when (enterIconMode) {
+            EnterIconMode.SEARCH -> {
+                val r = half * 0.52f
+                canvas.drawCircle(cx - half * 0.16f, cy - half * 0.16f, r, iconPaint)
+                canvas.drawLine(cx + half * 0.22f, cy + half * 0.22f, cx + half * 0.72f, cy + half * 0.72f, iconPaint)
+            }
+            EnterIconMode.SEND -> {
+                val p = Path()
+                p.moveTo(cx - half * 0.72f, cy - half * 0.56f)
+                p.lineTo(cx + half * 0.82f, cy)
+                p.lineTo(cx - half * 0.72f, cy + half * 0.56f)
+                p.lineTo(cx - half * 0.38f, cy)
+                p.close()
+                canvas.drawPath(p, iconFillPaint)
+            }
+            EnterIconMode.GO -> {
+                canvas.drawLine(cx - half * 0.72f, cy, cx + half * 0.72f, cy, iconPaint)
+                canvas.drawLine(cx + half * 0.22f, cy - half * 0.48f, cx + half * 0.72f, cy, iconPaint)
+                canvas.drawLine(cx + half * 0.22f, cy + half * 0.48f, cx + half * 0.72f, cy, iconPaint)
+            }
+            EnterIconMode.NEXT -> {
+                canvas.drawLine(cx - half * 0.75f, cy, cx + half * 0.38f, cy, iconPaint)
+                canvas.drawLine(cx - half * 0.05f, cy - half * 0.42f, cx + half * 0.38f, cy, iconPaint)
+                canvas.drawLine(cx - half * 0.05f, cy + half * 0.42f, cx + half * 0.38f, cy, iconPaint)
+                canvas.drawLine(cx + half * 0.72f, cy - half * 0.52f, cx + half * 0.72f, cy + half * 0.52f, iconPaint)
+            }
+            EnterIconMode.DONE -> {
+                val p = Path()
+                p.moveTo(cx - half * 0.68f, cy + half * 0.02f)
+                p.lineTo(cx - half * 0.16f, cy + half * 0.54f)
+                p.lineTo(cx + half * 0.74f, cy - half * 0.48f)
+                canvas.drawPath(p, iconPaint)
+            }
+            EnterIconMode.RETURN -> {
+                val p = Path()
+                p.moveTo(cx + half * 0.78f, cy - half * 0.48f)
+                p.lineTo(cx + half * 0.78f, cy + half * 0.16f)
+                p.lineTo(cx - half * 0.72f, cy + half * 0.16f)
+                canvas.drawPath(p, iconPaint)
+                canvas.drawLine(cx - half * 0.32f, cy - half * 0.24f, cx - half * 0.72f, cy + half * 0.16f, iconPaint)
+                canvas.drawLine(cx - half * 0.32f, cy + half * 0.56f, cx - half * 0.72f, cy + half * 0.16f, iconPaint)
+            }
+        }
+    }
+
     private fun drawKeyPopup(canvas: Canvas, keyRect: RectF, text: String) {
         val popW = keyRect.width().coerceAtLeast(dp(44f))
         val popH = dp(48f)
@@ -452,7 +548,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
         for (pair in keyRects) {
             if (pair.second.contains(x, y)) return pair
         }
-        // Fallback to nearest key center for edge touches
         var best: Pair<KeySpec, RectF>? = null
         var bestDist = Float.MAX_VALUE
         for (pair in keyRects) {
@@ -501,7 +596,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 activePointers[pointerId] = session
                 fireHaptic()
 
-                // Repeatable keys: Backspace, ArrowLeft, ArrowRight
                 if (hit.first.action == KeyAction.Backspace ||
                     hit.first.action == KeyAction.ArrowLeft ||
                     hit.first.action == KeyAction.ArrowRight
@@ -509,14 +603,9 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     val rep = object : Runnable {
                         override fun run() {
                             val cur = activePointers[pointerId] ?: return
-                            if (!cur.consumedGesture) {
-                                cur.consumedGesture = true
-                                listener?.onKeyAction(cur.key.action)
-                                handler.postDelayed(this, 65L)
-                            } else {
-                                listener?.onKeyAction(cur.key.action)
-                                handler.postDelayed(this, 65L)
-                            }
+                            cur.consumedGesture = true
+                            listener?.onKeyAction(cur.key.action)
+                            handler.postDelayed(this, 65L)
                         }
                     }
                     session.repeatRunnable = rep
@@ -561,7 +650,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     val curX = event.getX(pIdx)
                     val curY = event.getY(pIdx)
 
-                    // 1. Spacebar cursor glide
                     if (session.key.action == KeyAction.Space && spacebarCursorEnabled) {
                         val dx = curX - session.lastSlideX
                         if (kotlin.math.abs(dx) >= spaceStepPx) {
@@ -575,7 +663,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
                         continue
                     }
 
-                    // 2. Backspace swipe-left to delete word
                     if (session.key.action == KeyAction.Backspace && backspaceSwipeDeleteEnabled && !session.consumedGesture) {
                         if (session.downX - curX >= bsSwipeThreshold) {
                             session.consumedGesture = true
@@ -586,7 +673,6 @@ class KeyboardCanvasView(context: Context) : View(context) {
                         continue
                     }
 
-                    // 3. Swipe-up fast secondary symbol (Gboard improvement!)
                     if (swipeUpSymbolEnabled && !session.key.secondary.isNullOrEmpty() && !session.consumedGesture) {
                         val isUp = (session.downY - curY) >= swipeUpThreshold
                         if (isUp != session.showingSecondaryPreview) {

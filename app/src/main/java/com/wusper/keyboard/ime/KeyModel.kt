@@ -7,6 +7,15 @@ enum class KeyStyle {
     ENTER,
 }
 
+enum class EnterIconMode {
+    RETURN,
+    SEARCH,
+    SEND,
+    GO,
+    NEXT,
+    DONE,
+}
+
 sealed interface KeyAction {
     data class CharInput(val text: String) : KeyAction
     data object Backspace : KeyAction

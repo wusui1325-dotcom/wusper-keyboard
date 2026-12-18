@@ -2,9 +2,11 @@ package com.wusper.keyboard
 
 import com.wusper.keyboard.engine.EnglishDictionary
 import com.wusper.keyboard.engine.EnglishEngine
+import com.wusper.keyboard.engine.NextWordPredictor
 import com.wusper.keyboard.engine.PinyinDictionary
 import com.wusper.keyboard.engine.PinyinEngine
 import com.wusper.keyboard.engine.PinyinSyllables
+import com.wusper.keyboard.engine.TradSimpConverter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -106,5 +108,17 @@ class PinyinEngineTest {
 
         val cap = englishEngine.suggest("Hel")
         assertTrue(cap.contains("Hello"))
+    }
+
+    @Test
+    fun testTradSimpAndNextWordPredictor() {
+        val conv = TradSimpConverter()
+        conv.loadFromStream(ByteArrayInputStream("繁\t繁\n體\t体\n鍵\t键\n盤\t盘\n".toByteArray()))
+        assertEquals("繁体键盘", conv.toSimplified("繁體鍵盤"))
+
+        val pred = NextWordPredictor()
+        pred.loadFromStream(ByteArrayInputStream("你好\t嗎,請問,謝謝\n".toByteArray()))
+        val nexts = pred.predict("你好")
+        assertEquals(listOf("嗎", "請問", "謝謝"), nexts)
     }
 }

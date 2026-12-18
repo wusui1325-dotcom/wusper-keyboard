@@ -20,9 +20,11 @@ import com.wusper.keyboard.data.UserDictStore
 import com.wusper.keyboard.engine.Candidate
 import com.wusper.keyboard.engine.EnglishDictionary
 import com.wusper.keyboard.engine.EnglishEngine
+import com.wusper.keyboard.engine.NextWordPredictor
 import com.wusper.keyboard.engine.PinyinDictionary
 import com.wusper.keyboard.engine.PinyinEngine
 import com.wusper.keyboard.engine.PinyinSyllables
+import com.wusper.keyboard.engine.TradSimpConverter
 import com.wusper.keyboard.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +44,8 @@ class WusperImeService : InputMethodService() {
 
     private val pinyinDict = PinyinDictionary()
     private val englishDict = EnglishDictionary()
+    private val tradSimpConverter = TradSimpConverter()
+    private lateinit var nextWordPredictor: NextWordPredictor
     private lateinit var englishEngine: EnglishEngine
     private lateinit var pinyinEngine: PinyinEngine
 
@@ -58,6 +62,7 @@ class WusperImeService : InputMethodService() {
 
     private val composingBuffer = StringBuilder()
     private var currentCandidates: List<Candidate> = emptyList()
+    private var lastCommittedChinese: String? = null
     private var lastDeletedWord: String? = null
     private var lastSpaceTimeMs: Long = 0L
 
@@ -82,6 +87,7 @@ class WusperImeService : InputMethodService() {
         clipboardStore = ClipboardStore(this)
         snippetStore = SnippetStore(this)
         userDictStore = UserDictStore(this)
+        nextWordPredictor = NextWordPredictor(userDictStore)
         englishEngine = EnglishEngine(englishDict, userDictStore)
         pinyinEngine = PinyinEngine(pinyinDict, englishEngine, userDictStore)
 
@@ -94,10 +100,11 @@ class WusperImeService : InputMethodService() {
             cm?.addPrimaryClipChangedListener(clipListener)
         }
 
-        // Load dictionaries asynchronously on IO thread
         serviceScope.launch(Dispatchers.IO) {
             runCatching { pinyinDict.loadFromAssets(applicationContext) }
             runCatching { englishDict.loadFromAssets(applicationContext) }
+            runCatching { tradSimpConverter.loadFromAssets(applicationContext) }
+            runCatching { nextWordPredictor.loadFromAssets(applicationContext) }
             withContext(Dispatchers.Main) {
                 if (composingBuffer.isNotEmpty()) {
                     refreshCandidates()
@@ -130,6 +137,7 @@ class WusperImeService : InputMethodService() {
                 override fun onToolbarTool(tool: ToolbarTool) = handleToolbarTool(tool)
                 override fun onCandidateClick(candidate: Candidate) = commitPinyinCandidate(candidate)
                 override fun onEnglishSuggestionClick(word: String) = commitEnglishSuggestion(word)
+                override fun onNextWordClick(word: String) = commitNextWordPrediction(word)
                 override fun onExpandCandidates() = toggleOverlay(OverlayPanelType.EXPANDED_CANDIDATES)
                 override fun onUndoSwipeDelete() {
                     val text = lastDeletedWord
@@ -163,10 +171,7 @@ class WusperImeService : InputMethodService() {
         val overlay = OverlayPanelHost(this, prefs, clipboardStore, snippetStore).apply {
             listener = object : OverlayPanelHost.Listener {
                 override fun onClosePanel() = closeOverlay()
-                override fun onInsertText(text: String) {
-                    commitRawText(text)
-                }
-
+                override fun onInsertText(text: String) = commitRawText(text)
                 override fun onCandidatePick(candidate: Candidate) {
                     commitPinyinCandidate(candidate)
                     if (composingBuffer.isEmpty()) closeOverlay()
@@ -201,10 +206,12 @@ class WusperImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         clearComposing()
+        lastCommittedChinese = null
         closeOverlay()
         applyPrefsToViews()
 
-        // Auto-cap in English if at start of sentence
+        keyboardView?.enterIconMode = resolveEnterIcon(info)
+
         if (!isPinyinBase && prefs.autoCapEnglish) {
             updateAutoCap()
         } else if (shiftState == ShiftState.ONCE) {
@@ -215,8 +222,21 @@ class WusperImeService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         clearComposing()
+        lastCommittedChinese = null
         closeOverlay()
         super.onFinishInputView(finishingInput)
+    }
+
+    private fun resolveEnterIcon(info: EditorInfo?): EnterIconMode {
+        val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        return when (action) {
+            EditorInfo.IME_ACTION_SEARCH -> EnterIconMode.SEARCH
+            EditorInfo.IME_ACTION_SEND -> EnterIconMode.SEND
+            EditorInfo.IME_ACTION_GO -> EnterIconMode.GO
+            EditorInfo.IME_ACTION_NEXT -> EnterIconMode.NEXT
+            EditorInfo.IME_ACTION_DONE -> EnterIconMode.DONE
+            else -> EnterIconMode.RETURN
+        }
     }
 
     private fun resolvePalette(): KeyboardPalette {
@@ -232,11 +252,12 @@ class WusperImeService : InputMethodService() {
         val p = resolvePalette()
         rootLayout?.setBackgroundColor(p.background)
         toolbarView?.applyPalette(p)
-        toolbarView?.updateLanguageIndicator(!isPinyinBase)
+        toolbarView?.updateLanguageIndicator(!isPinyinBase, prefs.simplifiedOutput)
         overlayHost?.applyPalette(p)
         keyboardView?.apply {
             palette = p
             borderless = prefs.borderlessMode
+            splitMode = prefs.splitMode
             showSecondaryHint = prefs.showSecondaryHint
             swipeUpSymbolEnabled = prefs.swipeUpSymbol
             longPressSymbolEnabled = prefs.longPressSymbol
@@ -253,7 +274,7 @@ class WusperImeService : InputMethodService() {
         val kbd = keyboardView ?: return
         kbd.shiftState = shiftState
         kbd.setLayoutRows(TabletLayouts.buildRows(currentLayer, shiftState, isPinyinBase))
-        toolbarView?.updateLanguageIndicator(!isPinyinBase)
+        toolbarView?.updateLanguageIndicator(!isPinyinBase, prefs.simplifiedOutput)
     }
 
     private fun handleToolbarTool(tool: ToolbarTool) {
@@ -306,6 +327,7 @@ class WusperImeService : InputMethodService() {
 
     private fun switchLanguage() {
         commitComposingRaw()
+        lastCommittedChinese = null
         isPinyinBase = !isPinyinBase
         prefs.lastModeEnglish = !isPinyinBase
         currentLayer = if (isPinyinBase) KeyboardLayer.PINYIN else KeyboardLayer.ENGLISH
@@ -360,7 +382,6 @@ class WusperImeService : InputMethodService() {
     private fun handleCharInput(text: String) {
         val ic = currentInputConnection ?: return
 
-        // Pinyin mode letter or apostrophe separator
         if (currentLayer == KeyboardLayer.PINYIN) {
             val isLowerAscii = text.length == 1 && text[0] in 'a'..'z'
             val isUpperAscii = text.length == 1 && text[0] in 'A'..'Z'
@@ -372,24 +393,25 @@ class WusperImeService : InputMethodService() {
                 return
             }
             if (isUpperAscii) {
-                // Uppercase letter in Pinyin mode: commit directly as English letter
                 if (composingBuffer.isNotEmpty()) commitTopCandidateOrRaw()
                 ic.commitText(text, 1)
+                lastCommittedChinese = null
+                toolbarView?.showIdleToolbar()
                 if (shiftState == ShiftState.ONCE) {
                     shiftState = ShiftState.OFF
                     refreshKeyboardLayout()
                 }
                 return
             }
-            // Punctuation or digit in Pinyin mode: commit top candidate first
             if (composingBuffer.isNotEmpty()) {
                 commitTopCandidateOrRaw()
             }
+            lastCommittedChinese = null
+            toolbarView?.showIdleToolbar()
             commitTextWithAutoPair(text)
             return
         }
 
-        // English mode
         if (currentLayer == KeyboardLayer.ENGLISH) {
             val isLetter = text.length == 1 && (text[0] in 'a'..'z' || text[0] in 'A'..'Z')
             if (isLetter) {
@@ -416,7 +438,8 @@ class WusperImeService : InputMethodService() {
             }
         }
 
-        // Symbol layers
+        lastCommittedChinese = null
+        toolbarView?.showIdleToolbar()
         commitTextWithAutoPair(text)
     }
 
@@ -424,6 +447,8 @@ class WusperImeService : InputMethodService() {
         if (composingBuffer.isNotEmpty()) {
             if (isPinyinBase) commitTopCandidateOrRaw() else commitComposingRaw()
         }
+        lastCommittedChinese = null
+        toolbarView?.showIdleToolbar()
         commitTextWithAutoPair(symbol)
     }
 
@@ -460,8 +485,8 @@ class WusperImeService : InputMethodService() {
             composingBuffer.clear()
             toolbarView?.showIdleToolbar()
         }
+        lastCommittedChinese = null
 
-        // Double space to period in English mode
         val now = System.currentTimeMillis()
         if (!isPinyinBase && prefs.doubleSpacePeriod && (now - lastSpaceTimeMs) < 360L) {
             val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
@@ -483,10 +508,11 @@ class WusperImeService : InputMethodService() {
     private fun handleEnter() {
         val ic = currentInputConnection ?: return
         if (composingBuffer.isNotEmpty()) {
-            // Pressing Enter while composing Pinyin commits raw English letters (just like Gboard!)
             commitComposingRaw()
             return
         }
+        lastCommittedChinese = null
+        toolbarView?.showIdleToolbar()
         val imeAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
         if (imeAction in setOf(
                 EditorInfo.IME_ACTION_GO,
@@ -504,6 +530,7 @@ class WusperImeService : InputMethodService() {
 
     private fun handleBackspace() {
         val ic = currentInputConnection ?: return
+        lastCommittedChinese = null
         if (composingBuffer.isNotEmpty()) {
             composingBuffer.deleteCharAt(composingBuffer.length - 1)
             if (composingBuffer.isEmpty()) {
@@ -518,6 +545,7 @@ class WusperImeService : InputMethodService() {
             }
             return
         }
+        toolbarView?.showIdleToolbar()
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
@@ -528,6 +556,7 @@ class WusperImeService : InputMethodService() {
 
     private fun handleBackspaceSwipeDelete() {
         val ic = currentInputConnection ?: return
+        lastCommittedChinese = null
         if (composingBuffer.isNotEmpty()) {
             lastDeletedWord = composingBuffer.toString()
             clearComposing()
@@ -537,7 +566,6 @@ class WusperImeService : InputMethodService() {
         val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: return
         if (before.isEmpty()) return
 
-        // Delete up to last whitespace or 4 CJK chars
         var delLen = 0
         var idx = before.length - 1
         while (idx >= 0 && before[idx].isWhitespace()) {
@@ -568,6 +596,9 @@ class WusperImeService : InputMethodService() {
         }
     }
 
+    private fun formatOutputText(text: String): String =
+        if (prefs.simplifiedOutput) tradSimpConverter.toSimplified(text) else text
+
     private fun refreshCandidates() {
         val raw = composingBuffer.toString()
         if (raw.isEmpty()) {
@@ -580,9 +611,14 @@ class WusperImeService : InputMethodService() {
         val display = PinyinSyllables.formatDisplay(tokens)
         currentInputConnection?.setComposingText(display, 1)
 
-        val candidates = pinyinEngine.query(raw, fuzzyEnabled = prefs.fuzzyPinyin)
-        currentCandidates = candidates
-        toolbarView?.showPinyinCandidates(display, candidates)
+        val rawCandidates = pinyinEngine.query(raw, fuzzyEnabled = prefs.fuzzyPinyin)
+        val finalCandidates = if (prefs.simplifiedOutput) {
+            rawCandidates.map { c -> if (c.isEnglish) c else c.copy(text = tradSimpConverter.toSimplified(c.text)) }
+        } else {
+            rawCandidates
+        }
+        currentCandidates = finalCandidates
+        toolbarView?.showPinyinCandidates(display, finalCandidates)
     }
 
     private fun refreshEnglishSuggestions() {
@@ -600,18 +636,52 @@ class WusperImeService : InputMethodService() {
         ic.commitText(candidate.text, 1)
         if (prefs.userDictionaryLearning && !candidate.isEnglish) {
             userDictStore.recordSelection(candidate.pinyinKey, candidate.text)
+            lastCommittedChinese?.let { prev ->
+                userDictStore.recordBigram(prev, candidate.text)
+            }
         }
+        if (!candidate.isEnglish) {
+            lastCommittedChinese = candidate.text
+        } else {
+            lastCommittedChinese = null
+        }
+
         val consumed = candidate.consumedInputLen.coerceAtMost(composingBuffer.length)
         composingBuffer.delete(0, consumed)
-        // Strip leading apostrophe if left over
         while (composingBuffer.isNotEmpty() && composingBuffer[0] == '\'') {
             composingBuffer.deleteCharAt(0)
         }
         if (composingBuffer.isEmpty()) {
             currentCandidates = emptyList()
-            toolbarView?.showIdleToolbar()
+            showContextualPredictionsIfEnabled(candidate.text)
         } else {
             refreshCandidates()
+        }
+    }
+
+    private fun commitNextWordPrediction(word: String) {
+        val ic = currentInputConnection ?: return
+        val outText = formatOutputText(word)
+        ic.commitText(outText, 1)
+        if (prefs.userDictionaryLearning) {
+            lastCommittedChinese?.let { prev ->
+                userDictStore.recordBigram(prev, outText)
+            }
+        }
+        lastCommittedChinese = outText
+        showContextualPredictionsIfEnabled(outText)
+    }
+
+    private fun showContextualPredictionsIfEnabled(triggerWord: String) {
+        if (!prefs.nextWordPrediction || !isPinyinBase) {
+            toolbarView?.showIdleToolbar()
+            return
+        }
+        val preds = nextWordPredictor.predict(triggerWord).map { formatOutputText(it) }
+        if (preds.isNotEmpty()) {
+            toolbarView?.showNextWordPredictions(preds)
+        } else {
+            toolbarView?.showIdleToolbar()
         }
     }
 
@@ -692,9 +762,7 @@ class WusperImeService : InputMethodService() {
         }
     }
 
-    private fun sendKeyDownUp(keyCode: Int) {
-        sendKeyWithMeta(keyCode, 0)
-    }
+    private fun sendKeyDownUp(keyCode: Int) = sendKeyWithMeta(keyCode, 0)
 
     private fun sendKeyWithMeta(keyCode: Int, metaState: Int) {
         val ic = currentInputConnection ?: return

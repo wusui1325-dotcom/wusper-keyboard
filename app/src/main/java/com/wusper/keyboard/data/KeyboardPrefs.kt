@@ -21,6 +21,18 @@ class KeyboardPrefs(context: Context) {
         get() = prefs.getBoolean("borderless_mode", true)
         set(v) = prefs.edit().putBoolean("borderless_mode", v).apply()
 
+    var splitMode: Boolean
+        get() = prefs.getBoolean("split_mode", false)
+        set(v) = prefs.edit().putBoolean("split_mode", v).apply()
+
+    var simplifiedOutput: Boolean
+        get() = prefs.getBoolean("simplified_output", false)
+        set(v) = prefs.edit().putBoolean("simplified_output", v).apply()
+
+    var nextWordPrediction: Boolean
+        get() = prefs.getBoolean("next_word_prediction", true)
+        set(v) = prefs.edit().putBoolean("next_word_prediction", v).apply()
+
     var themeMode: ThemeMode
         get() = ThemeMode.fromKey(prefs.getString("theme_mode", ThemeMode.SYSTEM.key))
         set(v) = prefs.edit().putString("theme_mode", v.key).apply()

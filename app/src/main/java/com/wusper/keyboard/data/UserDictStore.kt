@@ -6,8 +6,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 class UserDictStore(context: Context) {
     private val file = File(context.applicationContext.filesDir, "user_dict_v1.tsv")
-    // key: normalized pinyin (or "en:<lower>") -> map of word -> count
+    private val bigramFile = File(context.applicationContext.filesDir, "user_bigrams_v1.tsv")
+
     private val counts = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
+    private val bigrams = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
 
     init {
         load()
@@ -18,9 +20,22 @@ class UserDictStore(context: Context) {
         val cleanWord = word.trim()
         if (cleanKey.isEmpty() || cleanWord.isEmpty()) return
         val map = counts.computeIfAbsent(cleanKey) { ConcurrentHashMap() }
-        val next = (map[cleanWord] ?: 0) + 1
-        map[cleanWord] = next
-        saveAsync()
+        map[cleanWord] = (map[cleanWord] ?: 0) + 1
+        saveDict()
+    }
+
+    fun recordBigram(prevWord: String, nextWord: String) {
+        val p = prevWord.trim()
+        val n = nextWord.trim()
+        if (p.isEmpty() || n.isEmpty() || p.length > 8 || n.length > 8) return
+        val map = bigrams.computeIfAbsent(p) { ConcurrentHashMap() }
+        map[n] = (map[n] ?: 0) + 1
+        saveBigrams()
+    }
+
+    fun getBigramNext(prevWord: String, limit: Int = 6): List<String> {
+        val map = bigrams[prevWord.trim()] ?: return emptyList()
+        return map.entries.sortedByDescending { it.value }.take(limit).map { it.key }
     }
 
     fun getBoost(key: String, word: String): Int {
@@ -36,37 +51,61 @@ class UserDictStore(context: Context) {
 
     fun clearAll() {
         counts.clear()
+        bigrams.clear()
         runCatching { if (file.exists()) file.delete() }
+        runCatching { if (bigramFile.exists()) bigramFile.delete() }
     }
 
-    fun entryCount(): Int = counts.values.sumOf { it.size }
+    fun entryCount(): Int = counts.values.sumOf { it.size } + bigrams.values.sumOf { it.size }
 
     private fun load() {
-        if (!file.exists()) return
-        runCatching {
-            file.forEachLine(Charsets.UTF_8) { line ->
-                val parts = line.split('	')
-                if (parts.size >= 3) {
-                    val k = parts[0]
-                    val w = parts[1]
-                    val c = parts[2].toIntOrNull() ?: 1
-                    counts.computeIfAbsent(k) { ConcurrentHashMap() }[w] = c
+        if (file.exists()) {
+            runCatching {
+                file.forEachLine(Charsets.UTF_8) { line ->
+                    val parts = line.split('\t')
+                    if (parts.size >= 3) {
+                        val c = parts[2].toIntOrNull() ?: 1
+                        counts.computeIfAbsent(parts[0]) { ConcurrentHashMap() }[parts[1]] = c
+                    }
+                }
+            }
+        }
+        if (bigramFile.exists()) {
+            runCatching {
+                bigramFile.forEachLine(Charsets.UTF_8) { line ->
+                    val parts = line.split('\t')
+                    if (parts.size >= 3) {
+                        val c = parts[2].toIntOrNull() ?: 1
+                        bigrams.computeIfAbsent(parts[0]) { ConcurrentHashMap() }[parts[1]] = c
+                    }
                 }
             }
         }
     }
 
     @Synchronized
-    private fun saveAsync() {
+    private fun saveDict() {
         runCatching {
             val sb = StringBuilder()
             for ((k, m) in counts) {
                 for ((w, c) in m) {
-                    sb.append(k).append('	').append(w).append('	').append(c).append('
-')
+                    sb.append(k).append('\t').append(w).append('\t').append(c).append('\n')
                 }
             }
             file.writeText(sb.toString(), Charsets.UTF_8)
+        }
+    }
+
+    @Synchronized
+    private fun saveBigrams() {
+        runCatching {
+            val sb = StringBuilder()
+            for ((k, m) in bigrams) {
+                for ((w, c) in m) {
+                    sb.append(k).append('\t').append(w).append('\t').append(c).append('\n')
+                }
+            }
+            bigramFile.writeText(sb.toString(), Charsets.UTF_8)
         }
     }
 }
